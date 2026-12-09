@@ -1,0 +1,58 @@
+target C
+preamble {=
+    #include "timing.h"
+    #include "shipment.h"
+=}
+
+// Check the pallet against the shipping order and prepare one pickup command.
+reactor PickupController(segment_ms: int = 10, failed_segment: int = 3) {
+    input palletReady: pallet_notice_t
+    output failure: int
+    output command: pickup_t
+    logical action attempt
+    logical action publish
+    state segment: int = 1
+    state failed: bool = false
+    state notice: pallet_notice_t
+    state checkpoint: pickup_t
+    reaction(palletReady) -> attempt {=
+        self->notice = palletReady->value;
+        self->checkpoint = (pickup_t){.order = ship_int("SHIP_ORDER", 17)};
+        int fault = ship_int("SHIP_FAULT", self->failed_segment);
+        lf_schedule(attempt, ship_ms(self->segment_ms + (fault == 1)));
+    =}
+    reaction(attempt) -> attempt, failure, publish {=
+        pickup_t result = self->checkpoint;
+        if (self->segment == 1) {
+            result.pallet = self->notice.pallet;
+            result.correct_pallet = result.pallet == ship_int("SHIP_PALLET", 204);
+        } else if (self->segment == 2) {
+            result.cartons = self->notice.cartons;
+            result.complete_load = result.cartons == ship_int("SHIP_CARTONS", 12);
+        } else {
+            result.dock = ship_int("SHIP_DOCK", 3);
+        }
+        int fault = ship_int("SHIP_FAULT", self->failed_segment);
+        if (!self->failed && self->segment == fault) {
+            self->failed = true;
+            // Discard this result and re-execute only the failed computation.
+            ship_event(self->notice.start, ship_now(), "PickupController", "failure", self->segment);
+            lf_set(failure, self->segment);
+            lf_schedule(attempt, ship_ms(self->segment_ms));
+        } else {
+            self->checkpoint = result;
+            ship_event(self->notice.start, ship_now(), "PickupController", "checkpoint", self->segment);
+            if (self->segment < 3) {
+                ++self->segment;
+                lf_schedule(attempt, ship_ms(self->segment_ms + (self->segment == fault)));
+            } else {
+                lf_schedule(publish, ship_ms(ship_int("SHIP_LAG", 0)));
+            }
+        }
+    =}
+    reaction(publish) -> command {=
+        ship_event(self->notice.start, ship_now(), "PickupController", "command", self->checkpoint.order);
+        print_pickup("CALCULATED", self->checkpoint);
+        lf_set(command, self->checkpoint);
+    =}
+}

@@ -1,0 +1,47 @@
+target C
+preamble {=
+    #include "timing.h"
+=}
+
+// One additional request per job. Waiting for live SST never blocks the task.
+reactor Auth {
+    input start: int64_t
+    input revoked: int
+    input request: int
+    output decision: int
+    output checkedAt: int64_t
+    logical action deliver
+    physical action wake
+    state origin: int64_t = 0
+    state permitted: bool = true
+    state sampled: int = -1
+    state sent: int64_t = 0
+    state worker: ship_worker_t
+    reaction(start) {= self->origin = start->value; =}
+    reaction(revoked) {= self->permitted = false; =}
+    reaction(request) -> wake, deliver {=
+        if (live_auth()) {
+            self->worker.action = wake;
+            self->worker.origin = self->origin;
+            if (pthread_create(&self->worker.thread, NULL, ship_check_worker, &self->worker)) {
+                fprintf(stderr, "Cannot start authorization worker.\n"); exit(3);
+            }
+        } else {
+            self->sent = ship_now();
+            self->sampled = self->permitted;  // Model evaluates at send time.
+            ship_event(self->origin, self->sent, "Auth", "request", 1);
+            lf_schedule(deliver, ship_ms(ship_int("SHIP_RTT", 4)));
+        }
+    =}
+    reaction(deliver) -> decision, checkedAt {=
+        ship_event(self->origin, ship_now(), "Auth", "reply", self->sampled);
+        lf_set(checkedAt, self->sent);
+        lf_set(decision, self->sampled);
+    =}
+    reaction(wake) -> decision, checkedAt {=
+        pthread_join(self->worker.thread, NULL);
+        ship_event(self->origin, ship_now(), "Auth", "reply", self->worker.verdict);
+        lf_set(checkedAt, self->worker.sent);  // Conservative physical-age basis.
+        lf_set(decision, self->worker.verdict);
+    =}
+}

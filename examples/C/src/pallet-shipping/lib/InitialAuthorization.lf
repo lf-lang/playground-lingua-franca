@@ -1,0 +1,33 @@
+target C
+preamble {=
+    #include "timing.h"
+=}
+
+// Acquire the live initial decision before starting the timed job.
+reactor InitialAuthorization {
+    output start: int64_t
+    output checkedAt: int64_t
+    logical action begin
+    state sent: int64_t = 0
+    reaction(startup) -> begin {=
+        if (live_auth()) {
+            signal(SIGPIPE, SIG_IGN);
+            self->sent = mono_ns();
+            if (ship_exchange("CHECK", 0) != 1) {
+                fprintf(stderr, "Initial SST decision unavailable or denied; job not started.\n");
+                exit(3);
+            }
+        }
+        // After blocking setup, align future LF offsets with the job's physical start.
+        interval_t offset = live_auth() ? lf_time_physical() - lf_time_logical() : 0;
+        lf_schedule(begin, offset > 0 ? offset : 0);
+    =}
+    reaction(begin) -> start, checkedAt {=
+        int64_t t = ship_now();
+        lf_set(start, t);
+        lf_set(checkedAt, live_auth() ? self->sent : t);
+        ship_event(t, t, "Job", "start", 0);
+        ship_event(t, t, "Auth", live_auth() ? "setup_grant" : "initial_grant",
+                  live_auth() ? t - self->sent : 0);
+    =}
+}
