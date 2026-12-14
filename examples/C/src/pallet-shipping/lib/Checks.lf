@@ -1,51 +1,66 @@
 target C
+
 preamble {=
-    #include "timing.h"
-    #include "shipment.h"
+  #include "timing.h"
+  #include "shipment.h"
 =}
 
 reactor CheckOnEvent {
-    input checkedAt: int64_t
-    input failure: int
-    input command: pickup_t
-    output request: int
-    state setup: int64_t = 0
-    reaction(checkedAt) {= self->setup = checkedAt->value; =}
-    reaction(failure) -> request {=
-        if (policy_is("report", "report")) lf_set(request, 1);
-    =}
-    reaction(command) -> request {=
-        if (policy_is("completion", "report") && ship_now()-self->setup > ship_ms(35))
-            lf_set(request, 1);
-    =}
+  input checkedAt: int64_t
+  input failure: int
+  input command: pickup_t
+  output request: int
+  state setup: int64_t = 0
+
+  reaction(checkedAt) {=
+    self->setup = checkedAt->value;
+  =}
+
+  reaction(failure) -> request {=
+    if (policy_is("report", "report")) lf_set(request, 1);
+  =}
+
+  reaction(command) -> request {=
+    if (policy_is("completion", "report") && ship_now()-self->setup > ship_ms(35))
+        lf_set(request, 1);
+  =}
 }
 
 reactor CheckOnTimer {
-    input start: int64_t
-    input command: pickup_t
-    output request: int
-    logical action observe
-    state done: bool = false
-    state origin: int64_t = 0
-    reaction(start) -> observe {=
-        self->origin = start->value;
-        lf_schedule(observe, ship_ms(policy_is("fixed", "timer") ? 6 : 30));
-    =}
-    // A zero-delay publication in PickupController takes a microstep. Observe
-    // in the next microstep too, so equal-time completion is visible first.
-    logical action decide
-    reaction(observe) -> decide {= lf_schedule(decide, 0); =}
-    reaction(command) {= self->done = true; =}
-    reaction(decide) -> request {=
-        ship_event(self->origin, ship_now(), "Policy", "observe", self->done);
-        if (policy_is("fixed", "timer") || !self->done) lf_set(request, 1);
-    =}
+  input start: int64_t
+  input command: pickup_t
+  output request: int
+  logical action observe
+  state done: bool = false
+  state origin: int64_t = 0
+  // A zero-delay publication in PickupController takes a microstep. Observe
+  // in the next microstep too, so equal-time completion is visible first.
+  logical action decide
+
+  reaction(start) -> observe {=
+    self->origin = start->value;
+    lf_schedule(observe, ship_ms(policy_is("fixed", "timer") ? 6 : 30));
+  =}
+
+  reaction(observe) -> decide {=
+    lf_schedule(decide, 0);
+  =}
+
+  reaction(command) {=
+    self->done = true;
+  =}
+
+  reaction(decide) -> request {=
+    ship_event(self->origin, ship_now(), "Policy", "observe", self->done);
+    if (policy_is("fixed", "timer") || !self->done) lf_set(request, 1);
+  =}
 }
 
 reactor CheckAtCompletion {
-    input command: pickup_t
-    output request: int
-    reaction(command) -> request {=
-        if (policy_is("recheck", "recheck")) lf_set(request, 2);  // A new decision is required.
-    =}
+  input command: pickup_t
+  output request: int
+
+  reaction(command) -> request {=
+    if (policy_is("recheck", "recheck")) lf_set(request, 2);  // A new decision is required.
+  =}
 }
