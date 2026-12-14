@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the native LF programs, exercise their policies, or regenerate the figures."""
+"""Build the LF programs and verify pallet shipping in logical time."""
 import argparse
 from contextlib import nullcontext
 import csv
@@ -197,9 +197,20 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_suite(args):
+def next_output(directory, name):
+    """Keep previous traces when the same case is repeated."""
+    out = directory / name
+    version = 1
+    while out.exists():
+        version += 1
+        out = directory / f"{name}-{version}"
+    return out
+
+
+def run_suite(args, *, authority=None, metadata=None):
+    """Run locally by default. A separate harness can supply a live authority."""
     selected = [c for c in CASES if not args.case or c.name in args.case]
-    live = args.mode == "live"
+    live = authority is not None
     scale = args.scale if live else 1
     require(0 < args.order_id < 2**31, "Use a positive 32-bit work order ID.")
     require(all(0 < v < 2**31-1 for v in (args.pallet, args.cartons, args.dock)),
@@ -208,18 +219,15 @@ def run_suite(args):
     out = args.out
     stamp = datetime.now(timezone.utc)
     if out is None:
-        out = ROOT/"runs"/(args.mode+"-"+stamp.strftime("%Y%m%dT%H%M%S%fZ"))
+        name = args.case[0] if args.case and len(args.case) == 1 else "shipping-suite"
+        out = next_output(ROOT / "runs", name)
     out = out.resolve()
     require(not out.exists(), f"Use a new output directory: {out}")
     build()
-    context = nullcontext(None)
-    if live:
-        from scripts.live_fixture import open_fixture
-        context = open_fixture(args.experiments.resolve())
     summary = []
     out.mkdir(parents=True)
     fingerprint = {str(p.relative_to(ROOT)): sha(p) for p in program_inputs()}
-    fingerprint.update({p: sha(ROOT/p) for p in ("run.py", "scripts/live_fixture.py")})
+    fingerprint["run.py"] = sha(ROOT / "run.py")
     manifest = dict(mode=args.mode, clock="job-relative monotonic" if live else "LF logical",
                     time_scale=scale, order_id=args.order_id, expected_pallet=args.pallet, expected_cartons=args.cartons, shipping_dock=args.dock, os=platform.system(), machine=platform.machine(), python=platform.python_version(),
                     started_utc=stamp.isoformat(), source_sha256=fingerprint, complete=False,
@@ -227,9 +235,11 @@ def run_suite(args):
     def manifest_write():
         (out/"manifest.json").write_text(json.dumps(manifest, indent=2)+"\n")
     manifest_write()
-    with context as fixture:
+    with (authority if live else nullcontext()) as fixture:
         if live:
-            manifest["sst_auth_jar_sha256"] = fixture.jar_sha256
+            manifest.update(metadata or {})
+            manifest.update(fixture.metadata())
+            manifest_write()
         print("case                       outcome      time (ms)   extra checks")
         for job, case in enumerate(selected, start=1):
             revoked = case.name.startswith("revoked-")
@@ -248,7 +258,7 @@ def run_suite(args):
             rows = rows_for(proc.stdout)
             save_csv(out/(case.name+".csv"), ["time_ns","actor","event","value"], rows)
             audit = [tuple(r[1:]) for r in fixture.requests if r[0] == job] if live else []
-            require(not live or fixture.error is None, "SST adapter reported an error")
+            require(not live or fixture.error is None, "Authority adapter reported an error")
             def records(label):
                 return [tuple(int(x) for x in s.split("\t")[1:])
                         for s in proc.stdout.splitlines() if s.startswith(label+"\t")]
@@ -266,42 +276,30 @@ def run_suite(args):
                                 terminal_ns=outcome["time_ns"], extra_requests=count))
             print(f"{case.name:<26} {outcome['event']:<10} {outcome['time_ns']/NS:9.3f} {count:8}")
         if live:
-            with (out/"sst-audit.csv").open("w", newline="") as stream:
-                writer = csv.writer(stream)
-                writer.writerow(["job", "ordinal", "operation", "verdict"])
-                writer.writerows(fixture.requests)
+            fixture.save_audit(out)
     save_csv(out/"summary.csv", list(summary[0]), summary)
     manifest["complete"] = True
     manifest_write()
     print(f"Verified {len(selected)} jobs. Traces: {out}")
 
 
+def add_job_arguments(p):
+    p.add_argument("--case", choices=[c.name for c in CASES], action="append", help="repeat to select cases")
+    p.add_argument("--out", type=Path, help="new output directory")
+    p.add_argument("--order-id", type=int, default=17, help="work order carried by the robots")
+    p.add_argument("--pallet", type=int, default=204, help="pallet number on the shipping order")
+    p.add_argument("--cartons", type=int, default=12, help="number of cartons ordered")
+    p.add_argument("--dock", type=int, default=3, help="destination loading dock")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
     sub.add_parser("build", help="compile the three C-target LF programs")
-    for mode in ("model", "live"):
-        p = sub.add_parser(mode)
-        p.add_argument("--case", choices=[c.name for c in CASES], action="append", help="repeat to select cases")
-        p.add_argument("--out", type=Path, help="new output directory")
-        p.add_argument("--order-id", type=int, default=17, help="work order carried by the robots")
-        p.add_argument("--pallet", type=int, default=204, help="pallet number on the shipping order")
-        p.add_argument("--cartons", type=int, default=12, help="number of cartons ordered")
-        p.add_argument("--dock", type=int, default=3, help="destination loading dock")
-        if mode == "live":
-            p.add_argument("--experiments", type=Path, required=True, help="prepared podc-2027-experiments root")
-            p.add_argument("--scale", type=int, default=5, help="milliseconds per scenario unit (default 5)")
-    p = sub.add_parser("figures", help="regenerate the vector LF diagrams and trace figures")
-    p.add_argument("--traces", type=Path, required=True, help="complete model run, containing event CSVs")
-    p.add_argument("--live-traces", type=Path, help="also plot the four measured revocation cases")
-    p.add_argument("--out", type=Path, default=ROOT/"runs/figures")
+    add_job_arguments(sub.add_parser("model", help="verify the logical model locally"))
     args = parser.parse_args()
     if args.mode == "build":
         build()
-    elif args.mode == "figures":
-        from scripts.figures import make_figures
-        make_figures(ROOT, PROGRAMS, args.traces.resolve(), args.out.resolve(),
-                     args.live_traces.resolve() if args.live_traces else None)
     else:
         run_suite(args)
 

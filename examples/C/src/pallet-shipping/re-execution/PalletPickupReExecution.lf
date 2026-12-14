@@ -39,5 +39,5 @@ main reactor {
   auth.checkedAt -> access.checkedAt
   access.pickupCommand -> forklift.pickupCommand
   forklift.delivery -> palletizer.delivery
-  forklift.delivery -> access.delivered after 0
+  forklift.delivery -> access.delivered
 }

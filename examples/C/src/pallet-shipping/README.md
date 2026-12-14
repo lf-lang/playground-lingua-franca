@@ -8,19 +8,21 @@ A beverage manufacturer's palletizing robot reports that a pallet is ready. A lo
 | [PalletPickupTimer](timer/README.md) | The controller knows when a fault-free command should be ready. | Check if unfinished at that time or check early on every job. |
 | [PalletPickupRevocation](revocation/README.md) | The manufacturer can withdraw permission while the command is being prepared. | Compare a cached decision with a required new check. Match both against runs where permission remains granted. |
 
-Run from this directory with LF CLI 0.13.0, CMake and a C compiler. Python 3.10 or newer drives the checks. A logical run also works without SST installed.
+Copy this directory anywhere on a POSIX host with LF CLI 0.13.0, CMake, a C compiler and Python 3.10 or newer. Run the following commands from the copy.
 
 ~~~sh
 python3 run.py model
-python3 run.py model --case permitted-recheck --order-id 29 --pallet 517 --cartons 18 --dock 7
+python3 run.py model --case permitted-recheck --order-id 29 --pallet 517 --cartons 18 --dock 7 --out runs/alternate-order
 ~~~
 
-Every output directory contains a manifest, a summary, and per-job event traces. A fresh directory is created by default. The manifest identifies the clock and hashes the LF sources. The runner checks the order, pallet, carton count and dock carried by the pickup and delivery. It verifies exactly one simulated pickup per issued command and zero pickups and deliveries for each withheld command. Simulated travel takes 100 model units. The software deadline applies at command issue.
+Each shipping run contains a manifest, a summary, and per-job event traces. A fresh directory is created by default. The manifest identifies the clock and hashes the LF sources. The runner checks the order, pallet, carton count and dock carried by the pickup and delivery. It verifies exactly one simulated pickup per issued command and zero pickups and deliveries for each withheld command. Simulated travel takes 100 model units. The software deadline applies at command issue.
 
-For a live run, use a prepared `podc-2027-experiments` checkout with its Auth101 fixture, Java 17, Node.js and Python with `cryptography`. A trusted loopback adapter connects to a real Java Auth server, its Node.js management client and a Python SST entity. A verdict represents the contractor's eligibility to obtain a session key for the service `ResourceA`. The adapter maps that service-level verdict to one active order. The application checks the pallet and load locally. Eligibility is evaluated again only when the selected policy requests a new decision.
+The controller also requires a recent authorization decision. At most 35 ms may elapse between the authority's evaluation and command issue. In the logical model the authority evaluates a request when it is sent. The trace field `age_ns` records the elapsed time from that evaluation to issue in nanoseconds. A hold can take effect during this interval.
 
-~~~sh
-python3 run.py live --experiments /path/to/podc-2027-experiments --scale 5 --case revoked-cached --case revoked-recheck --case permitted-recheck
-~~~
+The forklift sends delivery directly to the palletizing robot and AccessControl. AccessControl declares its command reaction before a separate delivery reaction with no output. This lets both receivers process arrival at the same LF tag without a delay on the feedback connection. The timer still observes simultaneous command publication before deciding whether to request a check.
 
-The three example directories contain native LF SVGs and trace-derived PDF execution sequences. The experiments checkout contains the shared sequence from command issue through dock acknowledgement, the source review and reproduction notes.
+## What to inspect
+
+The example runs entirely in this directory. The Auth reactor models the permission check in LF logical time. The runner sets the adapter port to zero for every model job. No authority process, network connection, separate checkout or Python packages are needed. The checked-in SVG and PDF files show the reactor diagrams and event sequences for each program.
+
+A full run writes to `runs/shipping-suite`. Repeating it creates `shipping-suite-2`, then `shipping-suite-3`. Pass `--out` to choose another unused directory. In `summary.csv`, compare `outcome`, `extra_requests`, `pickup_after_hold` and `dock_delivery`. Open a case CSV to see the order of events and their logical times in nanoseconds.

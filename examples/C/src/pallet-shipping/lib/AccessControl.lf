@@ -25,8 +25,7 @@ reactor AccessControl(deadline_ms: int = 42) {
   state pending: bool = false
   state finished: bool = false
 
-  reaction(start, initialTime, command, request, decision, checkedAt, delivered) -> pickupCommand {=
-    if (delivered->is_present) self->deliveredToDock = true;
+  reaction(start, initialTime, command, request, decision, checkedAt) -> pickupCommand {=
     if (start->is_present) self->origin = start->value;
     if (initialTime->is_present) self->lastCheck = initialTime->value;
     if (command->is_present) {
@@ -64,5 +63,11 @@ reactor AccessControl(deadline_ms: int = 42) {
         }
     }
     if (self->finished && !self->pending && (!self->issued || self->deliveredToDock)) lf_request_stop();
+  =}
+
+  // Delivery can finish the job but cannot cause another pickup at this tag.
+  reaction(delivered) {=
+    self->deliveredToDock = true;
+    if (self->issued && !self->pending) lf_request_stop();
   =}
 }
