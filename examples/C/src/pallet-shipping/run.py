@@ -42,7 +42,7 @@ class Case:
         return 32 if self.program == "PalletPickupRevocation" else 42
 
 
-# at and query are expected logical milliseconds, never targets for the physical trace.
+# at and query specify elapsed LF logical time in milliseconds for simulations only.
 CASES = (
     Case("cached-last", "PalletPickupReExecution", "cached", "stale", 41),
     Case("finish-last", "PalletPickupReExecution", "completion", "late", 45, 41),
@@ -296,7 +296,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
     sub.add_parser("build", help="compile the three C-target LF programs")
-    add_job_arguments(sub.add_parser("model", help="verify the logical model locally"))
+    add_job_arguments(sub.add_parser("model", help="run and verify the LF simulations locally"))
     args = parser.parse_args()
     if args.mode == "build":
         build()

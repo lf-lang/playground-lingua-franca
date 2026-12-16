@@ -8,4 +8,4 @@ Run from the parent directory.
 python3 run.py model --case timer-healthy --case fixed-healthy --case timer-last12 --case timer-last13 --case fixed-last13
 ~~~
 
-After a last-segment failure, a 12 ms exchange lets the conditional policy issue at the 42 ms deadline. A 13 ms exchange misses. The fixed check permits issue at 41 ms with a 13 ms exchange and costs one extra request on every healthy job. [Native LF diagram](program.svg) · [Logical execution sequences](execution.pdf)
+After a last-segment failure, a 12 ms exchange lets the conditional policy issue at the 42 ms deadline. A 13 ms exchange misses. The fixed check permits issue at 41 ms with a 13 ms exchange and costs one extra request on every healthy job. [Native LF diagram](program.svg) · [Simulation traces](execution.pdf)

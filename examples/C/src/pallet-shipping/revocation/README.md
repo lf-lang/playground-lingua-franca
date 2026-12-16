@@ -8,7 +8,7 @@ Run from the parent directory.
 python3 run.py model --case revoked-cached --case revoked-recheck --case permitted-cached --case permitted-recheck --case wrong-pallet --case missing-carton
 ~~~
 
-An on-time command issued after a hold violates the manufacturer's policy. The simulated forklift still delivers when the gate issues that command. The summary field `pickup_after_hold` records the violation. `dock_delivery` counts simulated delivery, including the held shipment. A fresh grant can precede a later hold. [Native LF diagram](program.svg) · [Logical execution sequences](execution.pdf)
+An on-time command issued after a hold violates the manufacturer's policy. The simulated forklift still delivers when the `AccessControl` reactor issues that command. The summary field `pickup_after_hold` records the violation. `dock_delivery` counts simulated delivery, including the held shipment. A fresh grant can precede a later hold. [Native LF diagram](program.svg) · [Simulation traces](execution.pdf)
 
 ## Reading the hold traces
 
