@@ -1,0 +1,45 @@
+target C {
+  workers: 1,
+  keepalive: true,
+  files: ["../lib/timing.h", "../lib/shipment.h"]
+}
+
+import InitialAuthorization from "../lib/InitialAuthorization.lf"
+import PickupController from "../lib/PickupController.lf"
+import CheckAtCompletion from "../lib/Checks.lf"
+import Auth from "../lib/Auth.lf"
+import AccessControl from "../lib/AccessControl.lf"
+import ResourceOwner from "../lib/ResourceOwner.lf"
+import PalletizingRobot, AutonomousForklift from "../lib/Robots.lf"
+
+preamble {=
+  #include "shipment.h"
+=}
+
+main reactor {
+  palletizer = new PalletizingRobot()
+  forklift = new AutonomousForklift()
+  job = new InitialAuthorization()
+  controller = new PickupController(segment_ms=8, failed_segment=0)
+  policy = new CheckAtCompletion()
+  auth = new Auth()
+  access = new AccessControl(deadline_ms=32)
+  owner = new ResourceOwner()
+  job.start -> owner.start
+  owner.revoked -> auth.revoked
+  job.start -> palletizer.start
+  job.start -> forklift.start
+  palletizer.palletReady -> controller.palletReady
+  job.start -> auth.start
+  job.start -> access.start
+  job.checkedAt -> access.initialTime
+  controller.command -> policy.command
+  controller.command -> access.command
+  policy.request -> auth.request
+  policy.request -> access.request
+  auth.decision -> access.decision
+  auth.checkedAt -> access.checkedAt
+  access.pickupCommand -> forklift.pickupCommand
+  forklift.delivery -> palletizer.delivery
+  forklift.delivery -> access.delivered
+}

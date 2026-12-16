@@ -1,0 +1,53 @@
+target C
+
+preamble {=
+  #include "timing.h"
+  #include "shipment.h"
+=}
+
+// Company A reports the pallet completed by its arm for one shipping order.
+reactor PalletizingRobot {
+  input start: int64_t
+  input delivery: pickup_t
+  output palletReady: pallet_notice_t
+  state origin: int64_t = 0
+
+  reaction(start) -> palletReady {=
+    self->origin = start->value;
+    pallet_notice_t pallet = {.pallet = ship_int("SHIP_SCANNED", 204),
+                              .cartons = ship_int("SHIP_LOADED", 12), .start = self->origin};
+    ship_event(self->origin, ship_now(), "PalletizingRobot", "pallet_ready", pallet.pallet);
+    lf_set(palletReady, pallet);
+  =}
+
+  reaction(delivery) {=
+    ship_event(self->origin, ship_now(), "PalletizingRobot", "delivery_confirmed", delivery->value.order);
+  =}
+}
+
+// Company B starts a single pickup and reports arrival after an illustrative travel delay.
+reactor AutonomousForklift {
+  input start: int64_t
+  input pickupCommand: pickup_t
+  output delivery: pickup_t
+  logical action arrive
+  state origin: int64_t = 0
+  state load: pickup_t
+
+  reaction(start) {=
+    self->origin = start->value;
+  =}
+
+  reaction(pickupCommand) -> arrive {=
+    self->load = pickupCommand->value;
+    print_pickup("PICKUP_COMMAND", self->load);
+    ship_event(self->origin, ship_now(), "AutonomousForklift", "pickup_started", self->load.pallet);
+    lf_schedule(arrive, ship_ms(100));
+  =}
+
+  reaction(arrive) -> delivery {=
+    print_pickup("DOCK_DELIVERY", self->load);
+    ship_event(self->origin, ship_now(), "AutonomousForklift", "arrived_at_dock", self->load.dock);
+    lf_set(delivery, self->load);
+  =}
+}

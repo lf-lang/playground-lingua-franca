@@ -1,0 +1,73 @@
+target C
+
+preamble {=
+  #include "timing.h"
+  #include "shipment.h"
+=}
+
+reactor AccessControl(deadline_ms: int = 42) {
+  input start: int64_t
+  input initialTime: int64_t
+  input delivered: pickup_t
+  input command: pickup_t
+  input request: int
+  input decision: int
+  input checkedAt: int64_t
+  output pickupCommand: pickup_t
+  state origin: int64_t = 0
+  state lastCheck: int64_t = 0
+  state value: pickup_t
+  state ready: bool = false
+  state allowed: int = 1
+  state mustWait: bool = false
+  state issued: bool = false
+  state deliveredToDock: bool = false
+  state pending: bool = false
+  state finished: bool = false
+
+  reaction(start, initialTime, command, request, decision, checkedAt) -> pickupCommand {=
+    if (start->is_present) self->origin = start->value;
+    if (initialTime->is_present) self->lastCheck = initialTime->value;
+    if (command->is_present) {
+        self->value = command->value;
+        self->ready = true;
+    }
+    if (request->is_present) {
+        self->pending = true;
+        self->mustWait = request->value == 2;
+    }
+    if (decision->is_present) {
+        self->pending = false;
+        self->allowed = decision->value;
+        self->lastCheck = checkedAt->value;
+    }
+    if (self->ready && !self->finished) {
+        int64_t at = ship_now();
+        int64_t age = at - self->lastCheck;
+        const char *reason = NULL;
+        if (!self->value.correct_pallet) reason = "wrong_pallet";
+        else if (!self->value.complete_load) reason = "incomplete_load";
+        else if (self->allowed == 0) reason = "denied";
+        else if (self->allowed < 0) reason = "unavailable";
+        else if (at-self->origin > ship_ms(self->deadline_ms)) reason = "late";
+        else if ((!self->mustWait || !self->pending) && age >= 0 && age <= ship_ms(35)) {
+            self->issued = true;
+            lf_set(pickupCommand,self->value);
+            ship_event(self->origin,at,"AccessControl","write",self->value.order);
+            ship_event(self->origin,at,"AccessControl","age_ns",age);
+            self->finished = true;
+        } else if (!self->pending) reason = "stale";
+        if (reason) {
+            ship_event(self->origin,at,"AccessControl",reason,0);
+            self->finished = true;
+        }
+    }
+    if (self->finished && !self->pending && (!self->issued || self->deliveredToDock)) lf_request_stop();
+  =}
+
+  // Delivery can finish the job but cannot cause another pickup at this tag.
+  reaction(delivered) {=
+    self->deliveredToDock = true;
+    if (self->issued && !self->pending) lf_request_stop();
+  =}
+}

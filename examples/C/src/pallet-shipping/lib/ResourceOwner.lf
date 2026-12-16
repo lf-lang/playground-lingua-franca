@@ -1,0 +1,26 @@
+target C
+
+preamble {=
+  #include "timing.h"
+=}
+
+reactor ResourceOwner {
+  input start: int64_t
+  output revoked: int
+  logical action revoke
+  state origin: int64_t = 0
+
+  reaction(start) -> revoke {=
+    self->origin = start->value;
+    if (ship_int("SHIP_REVOKE",1)) lf_schedule(revoke,ship_ms(8));
+  =}
+
+  reaction(revoke) -> revoked {=
+    if (live_auth() && ship_exchange("REVOKE",2) != 1) {
+        fprintf(stderr,"Revocation was not acknowledged.\n");
+        exit(3);
+    }
+    ship_event(self->origin,ship_now(),"Owner","revocation_ack",1);
+    lf_set(revoked,1);
+  =}
+}
